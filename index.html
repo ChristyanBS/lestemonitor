@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Topologia NOC - Substituindo o The Dude</title>
+    
+    <!-- Importando o Tailwind CSS e a biblioteca Vis.js -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+    
+    <style>
+        body { 
+            margin: 0; 
+            background-color: #0f172a; 
+            color: white; 
+            overflow: hidden; 
+            font-family: sans-serif; 
+        }
+        
+        /* Grid de Fundo estilo PNETLab / EVE-NG */
+        #mynetwork {
+            width: 100vw; 
+            height: 90vh;
+            background-image:
+                linear-gradient(to right, #1e293b 1px, transparent 1px),
+                linear-gradient(to bottom, #1e293b 1px, transparent 1px);
+            background-size: 40px 40px;
+            background-color: #0f172a;
+        }
+        
+        .vis-network { outline: none; }
+
+        /* Remove a caixa branca padrão feia do balão flutuante do Vis.js */
+        div.vis-tooltip {
+            background-color: transparent !important;
+            border: none !important;
+            box-shadow: none !important;
+            padding: 0 !important;
+        }
+    </style>
+</head>
+<body class="flex flex-col h-screen">
+
+    <!-- BARRA DE FERRAMENTAS SUPERIOR -->
+    <header class="bg-slate-900 border-b border-slate-700 p-4 flex justify-between items-center shadow-lg z-10 h-[10vh]">
+        <div>
+            <h1 class="text-xl font-bold text-blue-400">NOC Topology Builder</h1>
+            <p class="text-xs text-slate-400">Passe o mouse nos switches | Duplo-clique para renomear | DELETE para apagar</p>
+        </div>
+        
+        <div class="flex gap-3">
+            <!-- Botões de Construção -->
+            <button id="addNodeBtn" class="bg-slate-800 border border-slate-600 hover:bg-slate-700 text-white px-3 py-2 rounded text-sm transition shadow">
+                + Switch
+            </button>
+            <button id="addEdgeBtn" class="bg-blue-700 hover:bg-blue-600 text-white px-3 py-2 rounded text-sm transition shadow">
+                + Link
+            </button>
+            
+            <div class="w-px h-8 bg-slate-700 mx-1"></div>
+            
+            <!-- Botões de Edição -->
+            <button id="deleteBtn" class="bg-slate-800 border border-slate-600 hover:bg-red-900 text-red-400 px-3 py-2 rounded text-sm transition shadow" title="Apagar Selecionado">
+                🗑️ Apagar
+            </button>
+            <button id="saveBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-2 rounded text-sm transition shadow">
+                💾 Salvar Mapa
+            </button>
+
+            <div class="w-px h-8 bg-slate-700 mx-1"></div>
+
+            <!-- Simulador de Falha Zabbix -->
+            <button id="failBtn" class="bg-red-700 hover:bg-red-600 text-white font-bold px-4 py-2 rounded text-sm transition shadow animate-pulse">
+                🚨 Simular Falha
+            </button>
+        </div>
+    </header>
+
+    <!-- ÁREA DO MAPA -->
+    <div id="mynetwork"></div>
+
+    <script>
+       // === 1. ESTILOS VISUAIS E TOOLTIP (HOVER) ===
+
+        // Função que gera o HTML do Mini-Dashboard quando passa o mouse
+        const hoverHTML = (nome, ip, cpu, ping, up, down) => {
+            const container = document.createElement('div');
+            container.innerHTML = `
+                <div style="font-family: sans-serif; background:#0f172a; color:#f8fafc; padding:12px; border-radius:8px; border: 1px solid #3b82f6; box-shadow: 0 4px 15px rgba(0, 0, 0, 0.7);">
+                    <div style="font-weight:bold; font-size:14px; border-bottom: 1px solid #334155; padding-bottom:6px; margin-bottom:6px; color:#60a5fa;">
+                        🖥️ ${nome}
+                    </div>
+                    <div style="font-size:12px; line-height: 1.5;">
+                        <span style="color:#94a3b8">IP Gerência:</span> ${ip}<br>
+                        <span style="color:#94a3b8">CPU:</span> ${cpu} | <span style="color:#94a3b8">Mem:</span> OK<br>
+                        <span style="color:#94a3b8">ICMP (Ping):</span> ${ping}
+                    </div>
+                    <div style="margin-top:8px; padding-top:6px; border-top: 1px dashed #334155; font-size:12px; line-height: 1.5;">
+                        🟢 <span style="color:#4ade80">Downlink (IN):</span> ${down}<br>
+                        🔵 <span style="color:#60a5fa">Uplink (OUT):</span> ${up}
+                    </div>
+                </div>
+            `;
+            return container; // Essa é a mágica!
+        };
+
+        // Função para gerar dados fictícios realistas
+        function gerarDados(nome) {
+            const ip = `10.20.${Math.floor(Math.random() * 254) + 1}.${Math.floor(Math.random() * 254) + 1}`;
+            const cpu = Math.floor(Math.random() * 60) + 5 + '%'; // 5% a 65%
+            const ping = Math.floor(Math.random() * 12) + 1 + 'ms'; // 1ms a 13ms
+            
+            let up, down;
+            // Se for Core, o tráfego é mais alto (Gbps)
+            if (nome.toLowerCase().includes('core')) {
+                down = (Math.random() * 3 + 1).toFixed(1) + ' Gbps';
+                up = (Math.random() * 2 + 0.5).toFixed(1) + ' Gbps';
+            } 
+            // Se for Distribuição, tráfego médio (centenas de Mbps)
+            else if (nome.toLowerCase().includes('dist')) {
+                down = Math.floor(Math.random() * 800) + 200 + ' Mbps';
+                up = Math.floor(Math.random() * 600) + 100 + ' Mbps';
+            } 
+            // Se for Acesso ou Novo Switch, tráfego normal (dezenas de Mbps)
+            else {
+                down = Math.floor(Math.random() * 90) + 10 + ' Mbps';
+                up = Math.floor(Math.random() * 50) + 5 + ' Mbps';
+            }
+            
+            return { ip, cpu, ping, up, down };
+        }
+
+        // Estilo Padrão e de Falha
+        const styleOnline = {
+            shape: 'box',
+            color: { background: '#1e293b', border: '#3b82f6', highlight: { background: '#334155', border: '#60a5fa' } },
+            font: { color: '#f8fafc', size: 16, face: 'monospace' },
+            borderWidth: 2, shadow: true, margin: 10
+        };
+
+        const styleOffline = {
+            color: { background: '#450a0a', border: '#ef4444', highlight: { background: '#7f1d1d', border: '#f87171' } },
+            font: { color: '#fca5a5' }, borderWidth: 3
+        };
+
+        let nodes, edges, network;
+
+        // === 2. INICIALIZAÇÃO DA TOPOLOGIA ===
+        function initNetwork() {
+            const savedMap = localStorage.getItem('noc_map_data');
+            
+            if (savedMap) {
+                const parsedData = JSON.parse(savedMap);
+                nodes = new vis.DataSet(parsedData.nodes);
+                edges = new vis.DataSet(parsedData.edges);
+            } else {
+                // Criando os nós iniciais e gerando dados fictícios na hora
+                const n1 = 'Core-SW01'; const d1 = gerarDados(n1);
+                const n2 = 'Dist-SW01'; const d2 = gerarDados(n2);
+                const n3 = 'Acc-SW01'; const d3 = gerarDados(n3);
+
+                nodes = new vis.DataSet([
+                    { id: 1, label: n1, x: -200, y: -100, ...styleOnline, title: hoverHTML(n1, d1.ip, d1.cpu, d1.ping, d1.up, d1.down) },
+                    { id: 2, label: n2, x: 0, y: 0, ...styleOnline, title: hoverHTML(n2, d2.ip, d2.cpu, d2.ping, d2.up, d2.down) },
+                    { id: 3, label: n3, x: -100, y: 150, ...styleOnline, title: hoverHTML(n3, d3.ip, d3.cpu, d3.ping, d3.up, d3.down) }
+                ]);
+                edges = new vis.DataSet([
+                    { from: 1, to: 2, color: { color: '#3b82f6' }, width: 3 },
+                    { from: 2, to: 3, color: { color: '#3b82f6' }, width: 3 }
+                ]);
+            }
+
+            const container = document.getElementById('mynetwork');
+            const data = { nodes: nodes, edges: edges };
+            
+            const options = {
+                physics: false,
+                interaction: { hover: true, tooltipDelay: 100, multiselect: true },
+                manipulation: {
+                    enabled: false,
+                    addNode: function(nodeData, callback) {
+                        const novoNome = 'Novo_SW_' + Math.floor(Math.random() * 1000);
+                        const dados = gerarDados(novoNome); // Gera dados fictícios pro switch novo!
+                        
+                        nodeData.label = novoNome;
+                        nodeData.title = hoverHTML(novoNome, dados.ip, dados.cpu, dados.ping, dados.up, dados.down);
+                        Object.assign(nodeData, styleOnline);
+                        callback(nodeData);
+                    },
+                    addEdge: function(edgeData, callback) {
+                        if (edgeData.from === edgeData.to) return;
+                        edgeData.color = { color: '#3b82f6' };
+                        edgeData.width = 3;
+                        callback(edgeData);
+                    }
+                }
+            };
+
+            network = new vis.Network(container, data, options);
+
+            // Evento: Duplo Clique para Renomear
+            network.on("doubleClick", function (params) {
+                if (params.nodes.length > 0) {
+                    const nodeId = params.nodes[0];
+                    const currentNode = nodes.get(nodeId);
+                    const newName = prompt("Novo nome para o equipamento:", currentNode.label);
+                    if (newName) {
+                        const d = gerarDados(newName); // Atualiza os dados quando muda o nome
+                        nodes.update({ 
+                            id: nodeId, 
+                            label: newName,
+                            title: hoverHTML(newName, d.ip, d.cpu, d.ping, d.up, d.down) 
+                        });
+                    }
+                }
+            });
+        }
+
+        initNetwork();
+
+        // === 3. FUNÇÕES DOS BOTÕES ===
+        document.getElementById('addNodeBtn').onclick = () => network.addNodeMode();
+        document.getElementById('addEdgeBtn').onclick = () => network.addEdgeMode();
+
+        const apagarSelecionados = () => network.deleteSelected();
+        document.getElementById('deleteBtn').onclick = apagarSelecionados;
+        document.addEventListener('keydown', (e) => { if (e.key === "Delete") apagarSelecionados(); });
+
+        document.getElementById('saveBtn').onclick = () => {
+            const nodesData = nodes.get().map(n => ({ ...n, x: network.getPosition(n.id).x, y: network.getPosition(n.id).y }));
+            const edgesData = edges.get();
+            localStorage.setItem('noc_map_data', JSON.stringify({ nodes: nodesData, edges: edgesData }));
+            
+            const btn = document.getElementById('saveBtn');
+            btn.innerHTML = "✅ Salvo!";
+            setTimeout(() => btn.innerHTML = "💾 Salvar Mapa", 2000);
+        };
+
+        document.getElementById('failBtn').onclick = () => {
+            const selectedNodes = network.getSelectedNodes();
+            if(selectedNodes.length === 0) {
+                alert('Selecione pelo menos um switch clicando nele para simular a queda.');
+                return;
+            }
+            
+            selectedNodes.forEach(nodeId => {
+                const nodeAtual = nodes.get(nodeId);
+                nodes.update({ 
+                    id: nodeId, 
+                    ...styleOffline,
+                    title: hoverHTML(nodeAtual.label, 'INACESSÍVEL', '100%', 'TIMEOUT', '0 Mbps', '0 Mbps')
+                });
+                
+                const connectedEdges = network.getConnectedEdges(nodeId);
+                connectedEdges.forEach(edgeId => {
+                    edges.update({ id: edgeId, color: { color: '#ef4444' }, dashes: [10, 10], width: 4 });
+                });
+            });
+        };
+    </script>
+</body>
+</html>
